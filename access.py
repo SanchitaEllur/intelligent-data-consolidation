@@ -1,5 +1,6 @@
 """Access policy for a single shared workspace. Identity comes from Streamlit OIDC."""
 import math
+import os
 import time
 from dataclasses import dataclass
 
@@ -26,15 +27,28 @@ def authorize(claims, issuer, roles):
     return user
 
 
-def current_user():
-    import os
+def deployment_mode():
     import streamlit as st
 
-    mode = os.getenv("ENTITY360_MODE", "demo")
+    configured = os.getenv("ENTITY360_MODE")
+    if configured is not None:
+        return configured
+    try:
+        return st.secrets["deployment"]["mode"]
+    except (KeyError, FileNotFoundError, TypeError):
+        return "demo"
+
+
+def current_user():
+    import streamlit as st
+
+    mode = deployment_mode()
+    if mode == "public_demo":
+        return Principal("public-visitor", "public_demo")
     if mode == "demo" and st.get_option("server.address") in {"localhost", "127.0.0.1", "::1"}:
         return Principal("local-demo", "admin")
     if mode != "production":
-        st.error("A shared listener requires ENTITY360_MODE=production.")
+        st.error("A shared listener requires explicit production or public_demo configuration.")
         st.stop()
     try:
         auth = st.secrets["auth"]

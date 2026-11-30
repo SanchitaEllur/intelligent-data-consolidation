@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from io import BytesIO
+from threading import RLock
 
 import pandas as pd
 
@@ -22,8 +23,23 @@ CREATE TABLE IF NOT EXISTS audit (
 """
 
 
+class PublicWorkspace:
+    """One in-memory database owned by one Streamlit session."""
+
+    def __init__(self):
+        self.lock = RLock()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.key = seed_reference(self)
+
+
 @contextmanager
 def connection(path):
+    if isinstance(path, PublicWorkspace):
+        with path.lock, path.db:
+            yield path.db
+        return
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=15)
     db.row_factory = sqlite3.Row
@@ -37,6 +53,8 @@ def connection(path):
 
 def register(path, frame, name, *, user: Principal):
     user.require({"admin","steward"})
+    if isinstance(path, PublicWorkspace):
+        raise PermissionError("Public workspaces contain generated data only.")
     from matching import validate_workload
     validate_workload(frame)
     return _register(path, frame, name, user.identity)
@@ -96,7 +114,8 @@ def read(path, key):
 
 
 def log_advice(path, key, revision, user, pair, answer):
-    user.require({"admin", "steward", "viewer"})
+    roles = {"public_demo"} if isinstance(path, PublicWorkspace) else {"admin", "steward", "viewer"}
+    user.require(roles)
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         actual = db.execute("SELECT revision FROM datasets WHERE id=?", (key,)).fetchone()[0]
@@ -108,7 +127,8 @@ def log_advice(path, key, revision, user, pair, answer):
 
 
 def change(path, key, revision, *, user: Principal, settings=None, pair=None, action=None, reason="", frame=None, scored=None):
-    user.require({"admin"} if settings is not None else {"admin","steward"})
+    roles = {"admin"} if settings is not None else {"admin", "steward"}
+    user.require({"public_demo"} if isinstance(path, PublicWorkspace) else roles)
     if len(reason) > 1000:
         raise ValueError("Limit decision reasons to 1,000 characters.")
     from master import resolve

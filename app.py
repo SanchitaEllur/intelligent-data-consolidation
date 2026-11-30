@@ -18,7 +18,6 @@ from prompt_evaluation import evaluate, rejection_checks
 from records import ATTRS, canonical, generate, quality, read_csv, spreadsheet_csv
 
 st.set_page_config(page_title="Intelligent Data Consolidation Platform", page_icon="◈", layout="wide")
-DB = Path(os.environ.get("ENTITY360_DB", "state/entity360.sqlite"))
 PAGES = ["Overview", "Data Sources", "Data Quality", "Entity Matching", "Review Queue",
          "Golden Records", "Model Performance", "Audit Logs"]
 st.markdown("""<style>
@@ -63,7 +62,6 @@ def imported(path, key):
     return frame, scores(evidence(frame), demo()[2])
 
 
-@st.cache_data(max_entries=6)
 def partition(key, revision, method, low, high, decisions, _frame, _scored):
     start = perf_counter()
     pairs, clusters = resolve(_frame, _scored, decisions, method, low, high)
@@ -111,26 +109,43 @@ def cards(items):
 
 
 user = current_user()
-can_review = user.role in {"steward", "admin"}
+public_demo = user.role == "public_demo"
+can_review = public_demo or user.role in {"steward", "admin"}
 frame, truth, model, test_entities, scored = demo()
+
+
 @st.cache_resource
 def seed_database(path):
     return storage.seed_reference(path)
 
-demo_key = seed_database(DB)
-catalog = storage.datasets(DB)
+
+if public_demo:
+    if "public_workspace" not in st.session_state:
+        st.session_state.public_workspace = storage.PublicWorkspace()
+    DB = st.session_state.public_workspace
+    key = demo_key = DB.key
+    catalog = {key: "Synthetic reference portfolio"}
+    resolve_partition = st.cache_data(scope="session", max_entries=1)(partition)
+else:
+    DB = Path(os.environ.get("ENTITY360_DB", "state/entity360.sqlite"))
+    demo_key = seed_database(DB)
+    catalog = storage.datasets(DB)
+    resolve_partition = st.cache_data(max_entries=6)(partition)
 with st.sidebar:
     st.markdown('<div class="entity-brand"><span aria-hidden="true">◈</span>Intelligent Data Consolidation</div>', unsafe_allow_html=True)
-    if "open_dataset" in st.session_state:
-        st.session_state.dataset = st.session_state.pop("open_dataset")
-    key = st.selectbox("Synthetic portfolio", list(catalog), format_func=lambda k: catalog[k], key="dataset")
+    if public_demo:
+        st.caption("Public demo · synthetic data · temporary session")
+    else:
+        if "open_dataset" in st.session_state:
+            st.session_state.dataset = st.session_state.pop("open_dataset")
+        key = st.selectbox("Synthetic portfolio", list(catalog), format_func=lambda k: catalog[k], key="dataset")
     st.divider()
     page = st.radio("Workspace", PAGES)
 if key != demo_key:
     frame, scored = imported(DB, key)
 cfg, decisions, events = storage.read(DB, key)
 method, low, high = cfg["method"], cfg["low"], cfg["high"]
-pairs, clusters, masters, origins, elapsed = partition(key, cfg["revision"], method, low, high, decisions, frame, scored)
+pairs, clusters, masters, origins, elapsed = resolve_partition(key, cfg["revision"], method, low, high, decisions, frame, scored)
 ops = workload(pairs)
 pending = ops["backlog"]
 reduction = 1 - len(masters) / len(frame)
@@ -202,18 +217,21 @@ elif page == "Data Sources":
     sources = st.multiselect("Source systems", sorted(frame.source.unique()), default=sorted(frame.source.unique()))
     table(frame[frame.source.isin(sources)], 320)
     st.download_button("Download source CSV", spreadsheet_csv(frame), "synthetic_sources.csv")
-    with st.expander("Import synthetic CSV"):
-        st.write("Use the downloaded CSV as a template. Each upload is an independent portfolio. Limit 1,500 rows.")
-        upload = st.file_uploader("Synthetic source file", type="csv")
-        confirmed = st.checkbox("This file contains only synthetic company data.")
-        if st.button("Import portfolio", disabled=not (can_review and upload and confirmed)):
-            try:
-                new = read_csv(upload.getvalue())
-                st.session_state.open_dataset = storage.register(DB, new, upload.name, user=user)
-                st.session_state.notice = "Synthetic portfolio imported."
-                st.rerun()
-            except (ValueError, UnicodeError, pd.errors.ParserError) as exc:
-                st.error(str(exc))
+    if public_demo:
+        st.caption("Uploads are unavailable in the public demo.")
+    else:
+        with st.expander("Import synthetic CSV"):
+            st.write("Use the downloaded CSV as a template. Each upload is an independent portfolio. Limit 1,500 rows.")
+            upload = st.file_uploader("Synthetic source file", type="csv")
+            confirmed = st.checkbox("This file contains only synthetic company data.")
+            if st.button("Import portfolio", disabled=not (can_review and upload and confirmed)):
+                try:
+                    new = read_csv(upload.getvalue())
+                    st.session_state.open_dataset = storage.register(DB, new, upload.name, user=user)
+                    st.session_state.notice = "Synthetic portfolio imported."
+                    st.rerun()
+                except (ValueError, UnicodeError, pd.errors.ParserError) as exc:
+                    st.error(str(exc))
 
 elif page == "Data Quality":
     q = quality(frame)
@@ -235,7 +253,7 @@ elif page in ("Entity Matching", "Review Queue"):
                 algo = st.selectbox("Method", ["Deterministic", "Fuzzy", "ML"], index=["Deterministic","Fuzzy","ML"].index(method))
                 review = st.number_input("Review threshold", 0.01, 0.99, low, step=.01)
                 auto = st.number_input("Automatic threshold", .02, 1., high, step=.01)
-                if st.form_submit_button("Apply policy", disabled=user.role != "admin"):
+                if st.form_submit_button("Apply policy", disabled=not (public_demo or user.role == "admin")):
                     save(settings=(algo, review, auto))
         states = st.multiselect("Pair status", sorted(pairs.Status.unique()), default=[s for s in ["Review","Automatic"] if s in set(pairs.Status)])
         shown = pairs[pairs.Status.isin(states)]
@@ -295,12 +313,15 @@ elif page in ("Entity Matching", "Review Queue"):
                 st.caption(f"ML intercept {model.intercept_[0]:.3f}. Positive contributions increase match confidence.")
             st.subheader("AI Match Assistant")
             protected = row.Status in {"Protected", "Rejected"}
-            configured = provider_config() is not None and not protected
+            configured = not public_demo and not protected and provider_config() is not None
             st.caption("Live LLM available · sends numeric signals only" if configured else "Rule-based fallback · runs locally")
-            st.caption("Advisory only. A steward or admin must separately approve or override a match. Identity safeguards still apply.")
+            if public_demo:
+                st.caption("Advisory only. Submit a separate decision below. Changes stay in this session.")
+            else:
+                st.caption("Advisory only. A steward or admin must separately approve or override a match. Identity safeguards still apply.")
             advice_key = (key, cfg["revision"], pair)
             if st.button("Ask Match Assistant"):
-                answer = explain(row, method, protected=protected)
+                answer = explain(row, method, allow_provider=not public_demo, protected=protected)
                 try:
                     storage.log_advice(DB, key, cfg["revision"], user, pair, answer)
                 except ValueError as exc:
@@ -345,7 +366,10 @@ elif page == "Golden Records":
         members = next(c for c in clusters if "G-"+c[0] == gid)
         st.subheader("Contributing records")
         table(frame[frame.record_id.isin(members)])
-    st.download_button("Download golden records", spreadsheet_csv(masters), "golden_records.csv")
+    if public_demo:
+        st.caption("Use the table toolbar to download the displayed golden records.")
+    else:
+        st.download_button("Download golden records", spreadsheet_csv(masters), "golden_records.csv")
 
 elif page == "Model Performance":
     st.write("Operating-model benchmark · 280 training entities / 120 evaluation entities")
@@ -417,9 +441,9 @@ elif page == "Model Performance":
         st.caption("Signal means across true matches with and without a 0.95 ML prediction. Binary signals show agreement rates.")
         table(result["signals"])
     with st.expander("Prompt evaluation"):
-        st.caption("Six labelled synthetic cases. Offline runs score the rules fallback. Configured demo providers can be evaluated explicitly. Production uses local guidance.")
+        st.caption("Six labelled synthetic cases. Offline runs score the rules fallback.")
         offline = st.button("Run offline evaluation")
-        provider = st.button("Evaluate configured provider", disabled=provider_config() is None)
+        provider = not public_demo and st.button("Evaluate configured provider", disabled=provider_config() is None)
         if offline or provider:
             results = pd.DataFrame(evaluate(allow_provider=provider))
             checks = rejection_checks()
