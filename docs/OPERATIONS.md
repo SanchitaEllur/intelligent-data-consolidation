@@ -1,6 +1,24 @@
 # Operating Intelligent Data Consolidation Platform
 
-## Supported deployment
+## Public portfolio demo on Streamlit Community Cloud
+
+1. In Community Cloud choose **Create app**, select the GitHub repository, the branch containing this code (for example, `main`), and main file path `app.py`. Keep `requirements.txt` and `.streamlit/config.toml` at repository root. [Streamlit deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy)
+2. In **Advanced settings**, select **Python 3.12** and add the following as the full **Secrets** configuration for a dedicated public demo. For an existing deployment use **Settings → Secrets**. An explicitly set host environment variable `ENTITY360_MODE` takes precedence, so remove any conflicting environment setting on this demo host. [Streamlit Secrets settings](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/secrets-management)
+
+   ```toml
+   [deployment]
+   mode = "public_demo"
+   ```
+
+3. In **Settings → Sharing**, select **This app is public and searchable**. Open the resulting URL in two independent browser sessions. Save a review decision in one and confirm it stays absent from the other session's Audit Logs. Confirm Data Sources has no upload control and Match Assistant uses its rule-based fallback. [Streamlit sharing settings](https://docs.streamlit.io/deploy/streamlit-community-cloud/share-your-app)
+
+For a local preview, set `$env:ENTITY360_MODE = 'public_demo'` and run `.\.venv\Scripts\python.exe -m streamlit run app.py`. Remove the variable with `Remove-Item Env:ENTITY360_MODE` before starting a regular local demo.
+
+Public visitors receive a separate in-memory SQLite workspace with the generated fixture. It ignores `ENTITY360_DB` and uses no API credentials. Decisions, thresholds and audit entries survive reruns within the same session and disappear when the session is discarded or the process restarts. Use the Golden Records table toolbar to export displayed rows from your session. Use synthetic examples only in review notes.
+
+This is an anonymous portfolio sandbox in a shared application process. It has no per-user abuse limits, durable audit retention or production availability commitments. Community Cloud overrides Streamlit's XSRF protection setting. Use a separate authenticated production instance for a governed workspace. [Community Cloud configuration limits](https://docs.streamlit.io/deploy/streamlit-community-cloud/status)
+
+## Supported production deployment
 
 Run one application instance for one trusted team working on synthetic portfolios. Every admitted user can view and export every portfolio. Use a local persistent disk for SQLite, a TLS reverse proxy with WebSocket support, an OIDC provider, and restricted filesystem access for the service account. Keep the live database outside cloud-sync folders and network shares. Multiple replicas and tenant-isolated workspaces require different storage and access controls.
 

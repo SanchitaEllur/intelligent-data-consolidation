@@ -2,6 +2,17 @@
 
 Intelligent Data Consolidation is a local Client 360 product case study. Reconcile synthetic records from a customer relationship management system (CRM), a vendor and a registry into traceable company profiles. Built independently for interview practice.
 
+## Free public portfolio demo
+
+On Streamlit Community Cloud, select your GitHub repository, its app branch (for example, `main`), and entrypoint `app.py`. Under **Advanced settings**, select **Python 3.12** and paste this into **Secrets**:
+
+```toml
+[deployment]
+mode = "public_demo"
+```
+
+Under **Settings → Sharing**, choose **This app is public and searchable** for anonymous access. If the app already exists, add the same TOML under **Settings → Secrets**. No API keys, login provider or external database are needed. Each browser session starts with generated data and its own temporary decisions, policy and audit history. Uploads and live AI are unavailable. See the [deployment guide](docs/OPERATIONS.md#public-portfolio-demo-on-streamlit-community-cloud).
+
 ## Shared deployment
 
 Use the [operations guide](docs/OPERATIONS.md) for OIDC sign-in, role assignments, persistent storage, a container recipe, backup, restore and release verification. The shared configuration targets one team using synthetic data on one application instance.

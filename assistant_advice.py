@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from access import deployment_mode
 from matching import FEATURES
 
 PROMPT_VERSION = "entity360-advice-v1"
@@ -19,7 +20,7 @@ ENV_FILE = Path(__file__).with_name(".env")
 
 
 def provider_config():
-    if os.getenv("ENTITY360_MODE") == "production":
+    if deployment_mode() != "demo":
         return None
     local = {}
     try:
